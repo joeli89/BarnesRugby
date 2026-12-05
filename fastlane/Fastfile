@@ -1,0 +1,81 @@
+# Barnes Playbook — TestFlight lane
+#
+#   npm run beta
+#
+# What it does:
+#   1. Regenerates ios/ from app.json (so icon, name, bundle id are always current)
+#   2. Stamps a unique build number (timestamp) so App Store Connect never rejects a duplicate
+#   3. Archives a Release build with Xcode automatic signing
+#   4. Uploads to TestFlight
+#
+# Auth for the upload, pick one:
+#   - App Store Connect API key (recommended, no 2FA prompts):
+#       export ASC_KEY_ID=XXXXXXXXXX ASC_ISSUER_ID=xxxxxxxx-... ASC_KEY_PATH=~/.appstoreconnect/AuthKey_XXXXXXXXXX.p8
+#   - Or nothing, and fastlane will ask for your Apple ID and a 2FA code.
+#
+# One-time prerequisites:
+#   - Xcode > Settings > Accounts has your Apple ID (for automatic signing)
+#   - The app record exists in App Store Connect with bundle id com.joeli.barnesplaybook
+
+default_platform(:ios)
+
+WORKSPACE = "ios/BarnesPlaybook.xcworkspace"
+PROJECT   = "ios/BarnesPlaybook.xcodeproj"
+SCHEME    = "BarnesPlaybook"
+
+platform :ios do
+  desc "Build a Release archive and upload it to TestFlight"
+  lane :beta do
+    if ENV["ASC_KEY_ID"] && ENV["ASC_ISSUER_ID"] && ENV["ASC_KEY_PATH"]
+      app_store_connect_api_key(
+        key_id: ENV["ASC_KEY_ID"],
+        issuer_id: ENV["ASC_ISSUER_ID"],
+        key_filepath: File.expand_path(ENV["ASC_KEY_PATH"])
+      )
+    end
+
+    # Expo runs pod install itself, with the same environment that `expo run:ios` uses.
+    Dir.chdir("..") do
+      sh("npx expo prebuild --platform ios --clean")
+    end
+
+    increment_build_number(
+      xcodeproj: PROJECT,
+      build_number: Time.now.strftime("%Y%m%d%H%M")
+    )
+
+    build_app(
+      workspace: WORKSPACE,
+      scheme: SCHEME,
+      configuration: "Release",
+      export_method: "app-store",
+      xcargs: "-allowProvisioningUpdates",
+      export_options: { signingStyle: "automatic" },
+      output_directory: "build",
+      clean: true
+    )
+
+    upload_to_testflight(
+      ipa: "build/BarnesPlaybook.ipa",
+      skip_waiting_for_build_processing: true,
+      distribute_external: false
+    )
+  end
+
+  desc "Upload the already-built build/BarnesPlaybook.ipa to TestFlight without rebuilding"
+  lane :upload do
+    if ENV["ASC_KEY_ID"] && ENV["ASC_ISSUER_ID"] && ENV["ASC_KEY_PATH"]
+      app_store_connect_api_key(
+        key_id: ENV["ASC_KEY_ID"],
+        issuer_id: ENV["ASC_ISSUER_ID"],
+        key_filepath: File.expand_path(ENV["ASC_KEY_PATH"])
+      )
+    end
+
+    upload_to_testflight(
+      ipa: "build/BarnesPlaybook.ipa",
+      skip_waiting_for_build_processing: true,
+      distribute_external: false
+    )
+  end
+end
